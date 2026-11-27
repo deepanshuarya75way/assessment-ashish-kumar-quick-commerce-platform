@@ -1,23 +1,53 @@
-import { Router } from 'express'
-import auth from '../middleware/auth.js'
-import { createProductController, deleteProductDetails, getProductByCategory, getProductByCategoryAndSubCategory, getProductController, getProductDetails, searchProduct, updateProductDetails } from '../controllers/product.controller.js'
-// import { admin } from '../middleware/Admin.js'
 
-const productRouter = Router()
+import { Router } from 'express';
+import auth from '../middleware/auth.js';
 
-productRouter.post("/create",auth,createProductController)
-productRouter.post('/get',getProductController)
-productRouter.post("/get-product-by-category",getProductByCategory)
-productRouter.post('/get-pruduct-by-category-and-subcategory',getProductByCategoryAndSubCategory)
-productRouter.post('/get-product-details',getProductDetails)
+import {
+    createProductController,
+    deleteProductDetails,
+    getProductByCategory,
+    getProductByCategoryAndSubCategory,
+    getProductController,
+    getProductDetails,
+    searchProduct,
+    updateProductDetails,
+    getProductsByPincodeController
+} from '../controllers/product.controller.js';
 
-//update product
-productRouter.put('/update-product-details',auth,updateProductDetails)
+const productRouter = Router();
 
-//delete product
-productRouter.delete('/delete-product',auth,deleteProductDetails)
+// Create product
+productRouter.post("/create", auth, createProductController);
 
-//search product 
-productRouter.post('/search-product',searchProduct)
+// Get products
+productRouter.post('/get', getProductController);
 
-export default productRouter
+// Get products by category
+productRouter.post("/get-product-by-category", getProductByCategory);
+
+// Get products by category and subcategory
+productRouter.post(
+    '/get-product-by-category-and-subcategory',
+    getProductByCategoryAndSubCategory
+);
+
+// Get product details
+productRouter.post('/get-product-details', getProductDetails);
+
+// Get products based on selected address pincode
+productRouter.post(
+    '/get-products-by-pincode',
+    auth,
+    getProductsByPincodeController
+);
+
+// Update product
+productRouter.put('/update-product-details', auth, updateProductDetails);
+
+// Delete product
+productRouter.delete('/delete-product', auth, deleteProductDetails);
+
+// Search product
+productRouter.post('/search-product', searchProduct);
+
+export default productRouter;

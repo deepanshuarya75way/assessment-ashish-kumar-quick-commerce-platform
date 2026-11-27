@@ -1,3 +1,6 @@
+
+import AddressModel from "../models/address.model.js";
+import UserModel from "../models/user.model.js";
 import ProductModel from "../models/product.model.js";
 
 export const createProductController = async (request, response) => {
@@ -13,14 +16,33 @@ export const createProductController = async (request, response) => {
             discount,
             description,
             more_details,
-        } = request.body
+        } = request.body;
 
-        if (!name || !image[0] || !category[0] || !subCategory[0] || !unit || !price || !description) {
+        // Get vendor/user ID from authentication middleware
+        const userId = request.userId;
+
+        if (!userId) {
+            return response.status(401).json({
+                message: "User authentication required",
+                error: true,
+                success: false
+            });
+        }
+
+        if (
+            !name ||
+            !image?.[0] ||
+            !category?.[0] ||
+            !subCategory?.[0] ||
+            !unit ||
+            price == null ||
+            !description
+        ) {
             return response.status(400).json({
                 message: "Enter required fields",
                 error: true,
                 success: false
-            })
+            });
         }
 
         const product = new ProductModel({
@@ -34,24 +56,29 @@ export const createProductController = async (request, response) => {
             discount,
             description,
             more_details,
-        })
-        const saveProduct = await product.save()
+
+            // Save product owner
+            userId: userId
+        });
+
+        const saveProduct = await product.save();
 
         return response.json({
             message: "Product Created Successfully",
             data: saveProduct,
             error: false,
             success: true
-        })
+        });
 
     } catch (error) {
         return response.status(500).json({
             message: error.message || error,
             error: true,
             success: false
-        })
+        });
     }
-}
+};
+
 
 export const getProductController = async (request, response) => {
     try {
@@ -130,7 +157,12 @@ export const getProductByCategory = async (request, response) => {
 
 export const getProductByCategoryAndSubCategory = async (request, response) => {
     try {
-        const { categoryId, subCategoryId, page, limit } = request.body
+       const {
+    categoryId,
+    subCategoryId,
+    page = 1,
+    limit = 10
+} = request.body;
 
         //         console.log("BODY 👉", request.body);
         // console.log("categoryId 👉", categoryId, typeof categoryId);
@@ -321,3 +353,128 @@ export const searchProduct = async (request, response) => {
         })
     }
 }
+
+
+export const getProductsByPincodeController = async (request, response) => {
+    try {
+        const userId = request.userId;
+
+        const {
+            addressId,
+            categoryId,
+            subCategoryId,
+            page = 1,
+            limit = 10,
+            search
+        } = request.body;
+
+        // Validate authentication
+        if (!userId) {
+            return response.status(401).json({
+                message: "Authentication required",
+                error: true,
+                success: false
+            });
+        }
+
+        // Validate selected address
+        if (!addressId) {
+            return response.status(400).json({
+                message: "Please select an address",
+                error: true,
+                success: false
+            });
+        }
+
+        // Find the customer's active address
+        const selectedAddress = await AddressModel.findOne({
+            _id: addressId,
+            userId,
+            status: true
+        });
+
+        if (!selectedAddress) {
+            return response.status(404).json({
+                message: "Address not found",
+                error: true,
+                success: false
+            });
+        }
+
+        const pincode = String(selectedAddress.pincode).trim();
+
+        // Find users having an active address in this pincode
+        const matchingAddresses = await AddressModel.distinct("userId", {
+            pincode,
+            status: true
+        });
+
+        const activeUsers = await UserModel.distinct("_id", {
+            _id: { $in: matchingAddresses },
+            status: "Active"
+        });
+
+        // Base product query
+        const query = {
+            userId: { $in: activeUsers },
+            publish: true
+        };
+
+        // Category filter
+        if (categoryId) {
+            query.category = categoryId;
+        }
+
+        // Subcategory filter
+        if (subCategoryId) {
+            query.subCategory = subCategoryId;
+        }
+
+        // Search filter
+        if (search?.trim()) {
+            const safeSearch = search.trim().replace(
+                /[.*+?^${}()|[\]\\]/g,
+                "\\$&"
+            );
+
+            query.$or = [
+                { name: { $regex: safeSearch, $options: "i" } },
+                { description: { $regex: safeSearch, $options: "i" } }
+            ];
+        }
+
+        // Pagination
+        const currentPage = Math.max(1, Number(page) || 1);
+        const pageLimit = Math.min(50, Math.max(1, Number(limit) || 10));
+        const skip = (currentPage - 1) * pageLimit;
+
+        const [products, totalCount] = await Promise.all([
+            ProductModel.find(query)
+                .populate("category subCategory")
+                .sort({ createdAt: -1 })
+                .skip(skip)
+                .limit(pageLimit),
+
+            ProductModel.countDocuments(query)
+        ]);
+
+        return response.status(200).json({
+            message: "Products fetched successfully",
+            success: true,
+            error: false,
+            pincode,
+            totalCount,
+            totalPages: Math.ceil(totalCount / pageLimit),
+            currentPage,
+            limit: pageLimit,
+            data: products
+        });
+
+    } catch (error) {
+        return response.status(500).json({
+            message: error.message || error,
+            error: true,
+            success: false
+        });
+    }
+};
