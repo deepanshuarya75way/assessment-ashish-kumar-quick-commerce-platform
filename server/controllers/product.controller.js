@@ -3,6 +3,7 @@ import AddressModel from "../models/address.model.js";
 import UserModel from "../models/user.model.js";
 import ProductModel from "../models/product.model.js";
 
+
 export const createProductController = async (request, response) => {
     try {
         const {
@@ -18,66 +19,83 @@ export const createProductController = async (request, response) => {
             more_details,
         } = request.body;
 
-        // Get vendor/user ID from authentication middleware
+        // Get authenticated user ID
         const userId = request.userId;
 
         if (!userId) {
             return response.status(401).json({
-                message: "User authentication required",
+                message: "Authentication required",
                 error: true,
                 success: false
             });
         }
 
+        // Verify that the logged-in user is an ADMIN
+        const admin = await UserModel.findById(userId).select("role status");
+
+        if (!admin || admin.role !== "ADMIN" || admin.status !== "Active") {
+            return response.status(403).json({
+                message: "Only active admins can create products",
+                error: true,
+                success: false
+            });
+        }
+
+        // Validate required fields
         if (
-            !name ||
-            !image?.[0] ||
-            !category?.[0] ||
-            !subCategory?.[0] ||
+            !name?.trim() ||
+            !Array.isArray(image) ||
+            !image.length ||
+            !Array.isArray(category) ||
+            !category.length ||
+            !Array.isArray(subCategory) ||
+            !subCategory.length ||
             !unit ||
             price == null ||
-            !description
+            !description?.trim()
         ) {
             return response.status(400).json({
-                message: "Enter required fields",
+                message: "Please enter all required product fields",
                 error: true,
                 success: false
             });
         }
 
+        // Create product with ADMIN as owner
         const product = new ProductModel({
-            name,
+            name: name.trim(),
             image,
             category,
             subCategory,
             unit,
-            stock,
+            stock: stock ?? 0,
             price,
-            discount,
+            discount: discount ?? 0,
             description,
             more_details,
-
-            // Save product owner
-            userId: userId
+            userId: admin._id
         });
 
-        const saveProduct = await product.save();
+        const savedProduct = await product.save();
 
-        return response.json({
-            message: "Product Created Successfully",
-            data: saveProduct,
+        return response.status(201).json({
+            message: "Product created successfully",
+            data: savedProduct,
             error: false,
             success: true
         });
 
     } catch (error) {
+        console.error("Create Product Error:", error);
+
         return response.status(500).json({
-            message: error.message || error,
+            message: error.message || "Internal server error",
             error: true,
             success: false
         });
     }
 };
+
 
 
 export const getProductController = async (request, response) => {
@@ -355,6 +373,7 @@ export const searchProduct = async (request, response) => {
 }
 
 
+
 export const getProductsByPincodeController = async (request, response) => {
     try {
         const userId = request.userId;
@@ -364,73 +383,91 @@ export const getProductsByPincodeController = async (request, response) => {
             categoryId,
             subCategoryId,
             page = 1,
-            limit = 10,
+            limit = 20,
             search
         } = request.body;
 
-        // Validate authentication
         if (!userId) {
             return response.status(401).json({
-                message: "Authentication required",
-                error: true,
-                success: false
+                success: false,
+                message: "Please login first"
             });
         }
 
-        // Validate selected address
         if (!addressId) {
             return response.status(400).json({
-                message: "Please select an address",
-                error: true,
-                success: false
+                success: false,
+                message: "Please select a delivery address"
             });
         }
 
-        // Find the customer's active address
+        // Get customer's selected address
         const selectedAddress = await AddressModel.findOne({
             _id: addressId,
-            userId,
-            status: true
+            userId
         });
 
         if (!selectedAddress) {
             return response.status(404).json({
-                message: "Address not found",
-                error: true,
-                success: false
+                success: false,
+                message: "Selected address not found"
             });
         }
 
-        const pincode = String(selectedAddress.pincode).trim();
+        const pincode = String(selectedAddress.pincode || "").trim();
 
-        // Find users having an active address in this pincode
-        const matchingAddresses = await AddressModel.distinct("userId", {
-            pincode,
-            status: true
-        });
+        if (!pincode) {
+            return response.status(400).json({
+                success: false,
+                message: "Selected address has no pincode"
+            });
+        }
 
-        const activeUsers = await UserModel.distinct("_id", {
-            _id: { $in: matchingAddresses },
-            status: "Active"
-        });
+        // Support pincode saved as either String or Number
+        const pincodeValues = [pincode];
 
-        // Base product query
+        if (/^\d+$/.test(pincode)) {
+            pincodeValues.push(Number(pincode));
+        }
+
+        // Find admin addresses matching customer's pincode.
+        // Include older addresses where status is missing.
+        const matchingAddresses = await AddressModel.find({
+            pincode: { $in: pincodeValues },
+            $or: [
+                { status: true },
+                { status: { $exists: false } }
+            ]
+        }).select("userId");
+
+        const adminAddressUserIds = matchingAddresses
+            .map(address => address.userId)
+            .filter(Boolean);
+
+        // Find admins who own these addresses
+        const admins = await UserModel.find({
+            _id: { $in: adminAddressUserIds },
+            role: "ADMIN"
+        }).select("_id");
+
+        const adminIds = admins.map(admin => admin._id);
+
+        // Products created by matching admins
         const query = {
-            userId: { $in: activeUsers },
-            publish: true
+            userId: { $in: adminIds },
+
+            // Include existing products where publish is missing.
+            publish: { $ne: false }
         };
 
-        // Category filter
         if (categoryId) {
             query.category = categoryId;
         }
 
-        // Subcategory filter
         if (subCategoryId) {
             query.subCategory = subCategoryId;
         }
 
-        // Search filter
         if (search?.trim()) {
             const safeSearch = search.trim().replace(
                 /[.*+?^${}()|[\]\\]/g,
@@ -443,9 +480,8 @@ export const getProductsByPincodeController = async (request, response) => {
             ];
         }
 
-        // Pagination
         const currentPage = Math.max(1, Number(page) || 1);
-        const pageLimit = Math.min(50, Math.max(1, Number(limit) || 10));
+        const pageLimit = Math.min(50, Math.max(1, Number(limit) || 20));
         const skip = (currentPage - 1) * pageLimit;
 
         const [products, totalCount] = await Promise.all([
@@ -459,10 +495,11 @@ export const getProductsByPincodeController = async (request, response) => {
         ]);
 
         return response.status(200).json({
-            message: "Products fetched successfully",
             success: true,
             error: false,
+            message: "Products fetched successfully",
             pincode,
+            matchingAdminCount: adminIds.length,
             totalCount,
             totalPages: Math.ceil(totalCount / pageLimit),
             currentPage,
@@ -471,10 +508,12 @@ export const getProductsByPincodeController = async (request, response) => {
         });
 
     } catch (error) {
+        console.error("Products by pincode error:", error);
+
         return response.status(500).json({
-            message: error.message || error,
+            success: false,
             error: true,
-            success: false
+            message: error.message || "Server error"
         });
     }
 };
