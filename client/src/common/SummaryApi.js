@@ -184,7 +184,12 @@ const SummaryApi = {
     getOrderItems : {
         url : '/api/order/order-list',
         method : 'get'
-    }
+    },
+
+getProductsByPincode: {
+    url: '/api/product/get-products-by-pincode',
+    method: 'post'
+},
 
 
     
